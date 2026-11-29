@@ -65,17 +65,50 @@ FORWARD_SEGMENT_TEXT = {
 # "[分段]" splits the reply. "[@123456]" becomes an @ mention; only plain QQ
 # numbers are accepted, so the model cannot @ everyone, and one trailing space
 # is eaten because the aiocqhttp adapter already puts a space after every @.
-# "/name" follows the MaiBot SnowLuma adapter rule: it is a face only when it
-# is not glued to a letter, digit, "_", "/" or ":" before it (keeps URLs and
-# "666/赞" as text) and no word character follows it ("/赞说得好" stays text).
-# Longer face names are tried first so "/大哭" is not cut short by "/大".
+# "/name" is a face unless "/" follows another "/" or ":", or a word character
+# follows the name ("/赞说得好" stays text). is_face_marker drops a few more
+# cases: faces inside links, and faces named in English ("/OK", "/doge")
+# glued to English before them. Longer face names are tried first so "/大哭"
+# is not cut short by "/大".
 MARKER_PATTERN = re.compile(
     r"(?P<split>\s*\[分段\]\s*)"
     r"|\[@(?P<qq>\d{5,12})\] ?"
-    r"|(?<![A-Za-z0-9_/:])/(?P<face>"
+    r"|(?<![/:])/(?P<face>"
     + "|".join(re.escape(name) for name in sorted(QQ_FACE_IDS, key=len, reverse=True))
     + r")(?!\w)"
 )
+# A link runs from "http://", "https://" or "www." to the next whitespace.
+URL_PATTERN = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+ENGLISH_FACE_NAME = re.compile(r"[A-Za-z0-9+]")
+ENGLISH_CHAR = re.compile(r"[A-Za-z0-9_]")
+
+
+def is_face_marker(
+    text: str, match: re.Match, url_spans: list[tuple[int, int]]
+) -> bool:
+    """Tell whether a "/name" match of MARKER_PATTERN should become a face.
+
+    A face inside a link stays text, so URLs are never broken. A face whose
+    name starts with a letter, digit or "+" (/OK, /666, /doge, /+1 ...) also
+    stays text when "/" is glued to a letter, digit or "_" before it, so
+    "src/doge" and "say/OK" are left alone. Faces named in Chinese convert
+    even right after English or digits ("high/汪汪", "666/赞"), since models
+    often forget the space there.
+
+    Args:
+        text: The text the match was found in.
+        match: A MARKER_PATTERN match whose "face" group is set.
+        url_spans: Start and end offsets of every link in the text.
+
+    Returns:
+        True when the marker should be sent as a QQ face.
+    """
+    start = match.start()
+    if any(begin <= start < end for begin, end in url_spans):
+        return False
+    if start and ENGLISH_FACE_NAME.match(match.group("face")):
+        return not ENGLISH_CHAR.match(text[start - 1])
+    return True
 
 
 @register(
@@ -434,7 +467,14 @@ class QQMessagePlus(Star):
                 segments[-1].append(comp)
                 continue
             cursor = 0
+            url_spans = [m.span() for m in URL_PATTERN.finditer(comp.text)]
             for match in MARKER_PATTERN.finditer(comp.text):
+                if match.group("face") and not is_face_marker(
+                    comp.text, match, url_spans
+                ):
+                    # Left as text: it stays in the Plain cut before the
+                    # next marker or after the last one.
+                    continue
                 if match.start() > cursor:
                     segments[-1].append(Plain(comp.text[cursor : match.start()]))
                 if match.group("split") is not None:
