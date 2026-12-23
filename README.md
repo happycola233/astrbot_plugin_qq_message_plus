@@ -2,6 +2,8 @@
 
 AstrBot 插件，只作用于 aiocqhttp（OneBot v11）平台。原名「QQ 小黄脸行内转换」（`astrbot_plugin_qq_face_inline`）。
 
+> 装了[读空气](https://github.com/happycola233/astrbot_plugin_read_the_room) 1.8.0 以上的，不用再装这个：语音、合并转发、小黄脸、@、分段，它自己都会。没装读空气时，这个插件让 AstrBot 平时的回复也用得上这些。
+
 ## 收到的消息
 
 | 情况 | 模型看到的 |
